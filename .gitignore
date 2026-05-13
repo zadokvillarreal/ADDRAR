@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.DS_Store
+*.log
+*.onnx
+*.pt
+*.h5
+*.mp4
+*.mov
+*.avi
+.env
+credentials*
+token.pickle

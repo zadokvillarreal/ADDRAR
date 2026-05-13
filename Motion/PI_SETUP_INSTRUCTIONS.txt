@@ -1,0 +1,327 @@
+================================================================================
+  ADDRAR CLAUDE — RASPBERRY PI SETUP INSTRUCTIONS
+================================================================================
+
+These instructions cover everything needed to run the ADDRAR mission system
+on the Raspberry Pi, including GPS, camera, detection stream, and Flask server.
+
+================================================================================
+  1. OPERATING SYSTEM
+================================================================================
+
+Use Raspberry Pi OS Lite (64-bit) or Raspberry Pi OS Desktop (64-bit).
+Recommended: Pi 4 or Pi 5 with at least 2 GB RAM.
+
+Flash with Raspberry Pi Imager:
+    https://www.raspberrypi.com/software/
+
+Enable SSH during setup so you can connect headlessly.
+
+
+================================================================================
+  2. SYSTEM DEPENDENCIES
+================================================================================
+
+Run these on the Pi after first boot:
+
+    sudo apt update && sudo apt upgrade -y
+
+    # Camera support
+    sudo apt install -y python3-picamera2 libcamera-apps
+
+    # GPS daemon
+    sudo apt install -y gpsd gpsd-clients
+
+    # Serial (for ESP32 motor controller)
+    sudo apt install -y python3-serial
+
+    # Python build tools
+    sudo apt install -y python3-pip python3-venv python3-dev
+
+
+================================================================================
+  3. PYTHON PACKAGES
+================================================================================
+
+Install all Python dependencies:
+
+    pip3 install \
+        flask \
+        requests \
+        gps3 \
+        opencv-python-headless \
+        pupil-apriltags \
+        numpy
+
+    # If using a virtual environment (recommended):
+    python3 -m venv ~/addrar_env
+    source ~/addrar_env/bin/activate
+    pip install flask requests gps3 opencv-python-headless pupil-apriltags numpy
+
+
+================================================================================
+  4. CAMERA SETUP
+================================================================================
+
+Enable the camera interface:
+
+    sudo raspi-config
+    # Interface Options → Camera → Enable
+
+Or add to /boot/config.txt (Pi Camera Module 3):
+
+    start_x=1
+    gpu_mem=128
+
+Test the camera:
+
+    libcamera-still -o test.jpg
+
+The Pi camera stream (stream.py) should already be set up in your project.
+It runs on port 5000 and serves:
+    /stream       — MJPEG video feed
+    /detections   — latest YOLO detection JSON
+
+
+================================================================================
+  5. GPS MODULE SETUP
+================================================================================
+
+---- Wiring ----
+
+USB GPS (e.g. NEO-6M with USB adapter):
+    Plug into any USB port on the Pi.
+    Device will appear as /dev/ttyUSB0
+
+UART GPS (e.g. NEO-6M wired directly):
+    VCC  → Pin 1  (3.3V)
+    GND  → Pin 6  (GND)
+    TX   → Pin 10 (GPIO 15 / RXD)
+    RX   → Pin 8  (GPIO 14 / TXD)
+    Device will appear as /dev/ttyAMA0
+
+    Enable UART in raspi-config:
+        sudo raspi-config
+        # Interface Options → Serial Port
+        # "Login shell over serial?" → No
+        # "Serial port hardware enabled?" → Yes
+
+
+---- Start gpsd ----
+
+USB GPS:
+    sudo gpsd /dev/ttyUSB0 -F /var/run/gpsd.sock
+
+UART GPS:
+    sudo gpsd /dev/ttyAMA0 -F /var/run/gpsd.sock
+
+Verify GPS data is flowing:
+    cgps -s
+    # Wait ~60 seconds outdoors for a fix. LED on module should blink.
+
+
+---- Make gpsd start on boot ----
+
+    sudo systemctl enable gpsd
+    sudo systemctl start gpsd
+
+    # If gpsd doesn't auto-detect the device, edit:
+    sudo nano /etc/default/gpsd
+    # Set:
+    #   DEVICES="/dev/ttyUSB0"
+    #   GPSD_OPTIONS="-n"
+
+    sudo systemctl restart gpsd
+
+
+---- Test the GPS Python connection ----
+
+    python3 /path/to/pi_patch/gps_endpoint.py
+    # Should print live lat/lon/track readings. Run outdoors for best results.
+
+
+================================================================================
+  6. INTEGRATING GPS ENDPOINT INTO stream.py
+================================================================================
+
+Follow the step-by-step instructions in:
+    pi_patch/gps_endpoint.py
+
+Summary:
+    1. Import gps3 and threading at the top of stream.py
+    2. Add _latest_gps shared state dict
+    3. Start the GPS polling background thread
+    4. Add @app.route("/gps") Flask endpoint
+
+After integration, verify:
+    curl http://raspberrypi.local:5000/gps
+    # Should return JSON with lat, lon, track, speed_ms
+
+
+================================================================================
+  7. INTEGRATING DETECTIONS ENDPOINT INTO stream.py
+================================================================================
+
+Follow the step-by-step instructions in:
+    pi_patch/detections_endpoint.py
+
+Summary:
+    1. Add _latest_detection shared state dict
+    2. Update it inside your generate() detection loop each frame
+    3. Add @app.route("/detections") Flask endpoint
+
+After integration, verify:
+    curl http://raspberrypi.local:5000/detections
+    # Should return JSON with detected, x_centroid, confidence, etc.
+
+
+================================================================================
+  8. APRILTAG DETECTION
+================================================================================
+
+The mission brain (main.py on your laptop/desktop) handles AprilTag detection
+via the apriltag_detector.py module. No extra setup needed on the Pi for this —
+it reads frames from the Pi's camera stream.
+
+If you want AprilTag detection running on the Pi itself in the future:
+    pip3 install pupil-apriltags opencv-python-headless
+
+Print the home marker:
+    Family: tag36h11
+    Tag ID: 0
+    Recommended print size: 15 cm × 15 cm on white background
+    Place flat at the home/dock position
+
+
+================================================================================
+  9. ESP32 MOTOR CONTROLLER
+================================================================================
+
+The ESP32 receives serial commands from the Pi over USB.
+
+    Default port:  /dev/ttyUSB0
+    Baud rate:     115200
+
+If the GPS module also uses /dev/ttyUSB0, connect GPS to a USB hub or use
+the UART pins for GPS and USB for the ESP32 (or vice versa).
+
+Check available serial devices:
+    ls /dev/ttyUSB* /dev/ttyACM*
+
+Update config.py on your machine if the port is different:
+    SERIAL_PORT = "/dev/ttyUSB1"   # adjust as needed
+
+Add the Pi user to the dialout group so serial works without sudo:
+    sudo usermod -aG dialout $USER
+    # Log out and back in for this to take effect
+
+
+================================================================================
+  10. NETWORK — CONNECTING MISSION BRAIN TO PI
+================================================================================
+
+The mission brain (main.py) connects to the Pi by hostname over WiFi.
+
+Default Pi hostname:    raspberrypi.local
+Default stream port:    5000
+
+Endpoints used:
+    http://raspberrypi.local:5000/detections
+    http://raspberrypi.local:5000/gps
+
+Make sure both devices are on the same WiFi network.
+
+To change the Pi hostname:
+    sudo raspi-config → System Options → Hostname
+
+To find the Pi's IP if mDNS doesn't work:
+    ping raspberrypi.local
+    # or check your router's DHCP table
+
+You can also use the IP directly in config.py:
+    PI_BASE_URL = "http://192.168.1.XX:5000"
+
+
+================================================================================
+  11. RUNNING THE STREAM ON PI STARTUP
+================================================================================
+
+To auto-start stream.py when the Pi boots:
+
+    sudo nano /etc/systemd/system/addrar_stream.service
+
+Paste:
+
+    [Unit]
+    Description=ADDRAR Vision Stream
+    After=network.target
+
+    [Service]
+    ExecStart=/usr/bin/python3 /home/pi/addrar/stream.py
+    WorkingDirectory=/home/pi/addrar
+    Restart=always
+    User=pi
+
+    [Install]
+    WantedBy=multi-user.target
+
+Then enable:
+
+    sudo systemctl daemon-reload
+    sudo systemctl enable addrar_stream
+    sudo systemctl start addrar_stream
+
+Check status:
+    sudo systemctl status addrar_stream
+    journalctl -u addrar_stream -f
+
+
+================================================================================
+  12. QUICK REFERENCE — PORT CHECKLIST
+================================================================================
+
+    /dev/ttyUSB0    → GPS module (USB) OR ESP32 motor controller
+    /dev/ttyAMA0    → GPS module (UART)
+    /dev/ttyUSB1    → ESP32 motor controller (if GPS on ttyUSB0)
+
+    Port 5000       → Flask stream server (/stream, /detections, /gps)
+    Port 5050       → Telemetry endpoint (optional)
+
+
+================================================================================
+  13. TROUBLESHOOTING
+================================================================================
+
+GPS no fix:
+    - Run outdoors with clear sky view
+    - Cold start can take 1-2 minutes
+    - Check LED on GPS module (solid = no fix, blinking = fix acquired)
+    - Run: cgps -s  to see raw satellite data
+
+gpsd not responding:
+    - sudo systemctl restart gpsd
+    - Check device path:  ls /dev/ttyUSB* /dev/ttyAMA*
+    - Try:  sudo gpsd -N -n /dev/ttyUSB0  (foreground mode for debugging)
+
+Camera not found:
+    - sudo raspi-config → Interface Options → Camera → Enable
+    - Reboot after enabling
+    - Check cable is seated firmly in both Pi and camera connectors
+
+Flask server not reachable from laptop:
+    - Confirm both on same WiFi: ping raspberrypi.local
+    - Check firewall: sudo ufw status
+    - Verify stream.py is running: sudo systemctl status addrar_stream
+
+Serial permission denied:
+    - sudo usermod -aG dialout $USER  then log out/in
+
+AprilTag not detecting:
+    - Ensure good lighting — avoid backlight behind the tag
+    - Tag must be flat and unobstructed
+    - Minimum recommended size: 10 cm at 1-2 m range
+    - Verify tag family is tag36h11 and ID is 0
+
+================================================================================
+  END OF INSTRUCTIONS
+================================================================================

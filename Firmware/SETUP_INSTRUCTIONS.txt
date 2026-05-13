@@ -1,0 +1,109 @@
+ADDRAR Claude — ESP32 Motor Controller Setup Instructions
+==========================================================
+
+
+STEP 1: INSTALL ARDUINO IDE
+----------------------------
+Download from: https://www.arduino.cc/en/software
+Install and open it.
+
+
+STEP 2: ADD ESP32 BOARD SUPPORT
+---------------------------------
+1. Open Arduino IDE
+2. Go to File > Preferences
+3. In "Additional Boards Manager URLs" paste:
+   https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+4. Click OK
+5. Go to Tools > Board > Boards Manager
+6. Search "esp32" and install "esp32 by Espressif Systems"
+7. Go to Tools > Board > ESP32 Arduino > select "ESP32 Dev Module"
+
+
+STEP 3: INSTALL REQUIRED LIBRARIES
+-------------------------------------
+Go to Tools > Manage Libraries, search and install:
+  - ESP32Servo     (by Kevin Harrington)
+  - IBusBM         (by Bram Fokke)
+
+
+STEP 4: OPEN THE SKETCH
+-------------------------
+File > Open > navigate to:
+  Motion/ADDRAR_motor_controller/ADDRAR_motor_controller.ino
+
+
+STEP 5: VERIFY YOUR PIN ASSIGNMENTS
+--------------------------------------
+Open the .ino file and confirm these match your physical wiring:
+
+  Left motors (L1, L2, L3)   → GPIO 25, 26, 27
+  Right motors (R1, R2, R3)  → GPIO 32, 33, 14
+  FlySky iBus RX              → GPIO 16
+  Mode switch                 → GPIO 5  (HIGH = RC,  LOW = AI)
+
+Update any pin numbers at the top of the file if yours differ.
+
+
+STEP 6: WIRING CHECKLIST
+--------------------------
+  [ ] ESC signal wires connected to correct GPIO pins
+  [ ] All ESC grounds connected to ESP32 GND (common ground)
+  [ ] FlySky receiver iBus port connected to GPIO 16
+  [ ] Mode switch connected to GPIO 5
+  [ ] Raspberry Pi USB connected to ESP32 USB port (Serial)
+  [ ] ESCs powered from propulsion battery (NOT from ESP32)
+
+
+STEP 7: FLASH THE ESP32
+-------------------------
+1. Connect ESP32 to your computer via USB
+2. Go to Tools > Port > select the correct COM port
+3. Click Upload (arrow button)
+4. Wait for "Done uploading"
+
+
+STEP 8: ESC ARMING (every boot)
+---------------------------------
+On every startup the ESP32 automatically:
+  1. Sends 1000us (min throttle) to all 6 ESCs
+  2. Holds for 3 seconds to arm them
+  3. Prints "[ESC] Armed." to Serial Monitor when ready
+
+Make sure props/motors are clear during this process.
+
+
+STEP 9: MODE SWITCH BEHAVIOR
+------------------------------
+  Switch LOW  (default) = AI mode — takes commands from Raspberry Pi
+  Switch HIGH            = RC mode — FlySky controller takes over
+
+The kill switch (Channel 5 on FlySky) cuts all motors instantly in RC mode.
+
+
+STEP 10: REVERSE (optional)
+------------------------------
+REVERSE command only works if reverse mode is enabled on the Hobbywing ESC.
+To enable it, use the Hobbywing programming card and set "Reverse" to ON.
+If not enabled, REVERSE will simply stop the motors (safe default behavior).
+
+
+TROUBLESHOOTING
+----------------
+Motors not arming:
+  - Check ESC power (propulsion battery connected and on)
+  - Check ESC signal wires are on correct GPIO pins
+  - Confirm common ground between ESP32 and ESCs
+
+No iBus response:
+  - Confirm FlySky receiver is bound to transmitter
+  - Check iBus wire is on GPIO 16
+  - Verify receiver is powered (5V from BEC or buck converter)
+
+Pi commands not working:
+  - Confirm mode switch is LOW (AI mode)
+  - Check USB cable between Pi and ESP32
+  - Verify Pi serial port in config.py matches (/dev/ttyUSB0 or /dev/ttyACM0)
+
+Serial Monitor gibberish:
+  - Set baud rate to 115200 in Serial Monitor (bottom right of Arduino IDE)
